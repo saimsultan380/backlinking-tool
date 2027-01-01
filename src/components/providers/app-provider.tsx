@@ -19,6 +19,9 @@ import {
   DEMO_WORKSPACES,
 } from "@/lib/demo-fixtures";
 import type {
+  ActivityItem,
+  BacklinkRow,
+  CampaignRow,
   DashboardMetrics,
   DateRangePreset,
   NotificationItem,
@@ -28,18 +31,61 @@ import type {
 
 type Theme = "light" | "dark";
 
+interface ScopedBacklink extends BacklinkRow {
+  projectId: string;
+  createdAt: string;
+}
+
+interface ScopedIndexingUrl {
+  id: string;
+  project_id: string;
+  google_index_status: string;
+  technical_indexability: string;
+}
+
 interface BootstrapResponse {
   authenticated: boolean;
   configured?: boolean;
   workspaces?: WorkspaceSummary[];
   projects?: ProjectSummary[];
   notifications?: NotificationItem[];
-  dashboardMetrics?: DashboardMetrics | null;
+  campaigns?: CampaignRow[];
+  backlinks?: ScopedBacklink[];
+  indexingUrls?: ScopedIndexingUrl[];
+  availableCredits?: number;
+  recentActivity?: ActivityItem[];
 }
+
+const EMPTY_METRICS: DashboardMetrics = {
+  isDemo: false,
+  totalBacklinks: 0,
+  totalBacklinksChange: null,
+  referringDomains: 0,
+  newReferringDomains: 0,
+  referringDomainsChange: null,
+  verifiedLiveLinks: 0,
+  livePercentage: 0,
+  confirmedIndexedPages: 0,
+  inspectionCoverage: 0,
+  pendingChecks: 0,
+  lostBacklinks: 0,
+  lostBacklinksChange: null,
+  activeCampaigns: 0,
+  availableCredits: 0,
+  growthSeries: [],
+  indexingDistribution: [],
+  newVsLostSeries: [],
+  linkAttributes: [],
+  campaigns: [],
+  recentBacklinks: [],
+  attentionRequired: [],
+  recentActivity: [],
+};
 
 interface AppContextValue {
   theme: Theme;
   toggleTheme: () => void;
+  isBootstrapping: boolean;
   isAuthenticated: boolean;
   workspaces: WorkspaceSummary[];
   activeWorkspace: WorkspaceSummary;
@@ -69,16 +115,15 @@ function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const { data: bootstrap } = useQuery<BootstrapResponse>({
-    queryKey: ["workspace-bootstrap", activeProjectId],
-    queryFn: async () => {
-      const res = await fetch(
-        `/api/workspace/bootstrap?projectId=${encodeURIComponent(activeProjectId)}`
-      );
-      if (!res.ok) return { authenticated: false };
-      return res.json();
-    },
-  });
+  const { data: bootstrap, isLoading: isBootstrapping } =
+    useQuery<BootstrapResponse>({
+      queryKey: ["workspace-bootstrap"],
+      queryFn: async () => {
+        const res = await fetch("/api/workspace/bootstrap");
+        if (!res.ok) return { authenticated: false };
+        return res.json();
+      },
+    });
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -116,30 +161,192 @@ function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   const projects = useMemo(() => {
+    if (isBootstrapping) return [];
     if (isAuthenticated) {
       return bootstrap?.projects ?? [];
     }
     return DEMO_PROJECTS;
-  }, [isAuthenticated, bootstrap]);
+  }, [isBootstrapping, isAuthenticated, bootstrap]);
 
   const notifications = useMemo(() => {
+    if (isBootstrapping) return [];
     if (isAuthenticated) {
       return bootstrap?.notifications ?? [];
     }
     return DEMO_NOTIFICATIONS;
-  }, [isAuthenticated, bootstrap]);
+  }, [isBootstrapping, isAuthenticated, bootstrap]);
 
-  const dashboardMetrics = useMemo(() => {
-    if (isAuthenticated && bootstrap?.dashboardMetrics) {
-      return bootstrap.dashboardMetrics;
+  // Compute real workspace/project metrics in 0ms without re-fetching or flashing demo data
+  const dashboardMetrics = useMemo<DashboardMetrics>(() => {
+    if (isBootstrapping) {
+      return EMPTY_METRICS;
     }
-    return DEMO_DASHBOARD_METRICS;
-  }, [isAuthenticated, bootstrap]);
+    if (!isAuthenticated) {
+      return DEMO_DASHBOARD_METRICS;
+    }
+
+    const allCampaigns = bootstrap?.campaigns ?? [];
+    const allBacklinks = bootstrap?.backlinks ?? [];
+    const allIndexing = bootstrap?.indexingUrls ?? [];
+
+    const campaigns =
+      activeProjectId === "all"
+        ? allCampaigns
+        : allCampaigns.filter((c) => c.projectId === activeProjectId);
+
+    const backlinks =
+      activeProjectId === "all"
+        ? allBacklinks
+        : allBacklinks.filter((b) => b.projectId === activeProjectId);
+
+    const indexing =
+      activeProjectId === "all"
+        ? allIndexing
+        : allIndexing.filter((u) => u.project_id === activeProjectId);
+
+    const totalBacklinks = backlinks.length;
+    const referringDomains = new Set(backlinks.map((b) => b.sourceDomain)).size;
+    const verifiedLiveLinks = backlinks.filter(
+      (b) => b.liveStatus === "verified_live"
+    ).length;
+    const lostBacklinks = backlinks.filter(
+      (b) =>
+        b.liveStatus === "page_deleted" ||
+        b.liveStatus === "link_missing" ||
+        b.liveStatus === "broken_page"
+    ).length;
+    const pendingChecks = backlinks.filter(
+      (b) => b.liveStatus === "pending" || b.liveStatus === "awaiting_approval"
+    ).length;
+
+    const confirmedIndexedPages = indexing.filter(
+      (u) => u.google_index_status === "indexed_confirmed"
+    ).length;
+
+    const indexPoolTotal = Math.max(indexing.length, 0);
+    const inspectedCount = indexing.filter(
+      (u) =>
+        u.google_index_status === "indexed_confirmed" ||
+        u.google_index_status === "not_indexed_confirmed"
+    ).length;
+
+    return {
+      isDemo: false,
+      totalBacklinks,
+      totalBacklinksChange: null,
+      referringDomains,
+      newReferringDomains: 0,
+      referringDomainsChange: null,
+      verifiedLiveLinks,
+      livePercentage:
+        totalBacklinks > 0
+          ? Number(((verifiedLiveLinks / totalBacklinks) * 100).toFixed(1))
+          : 0,
+      confirmedIndexedPages,
+      inspectionCoverage:
+        indexPoolTotal > 0
+          ? Number(((inspectedCount / indexPoolTotal) * 100).toFixed(1))
+          : 0,
+      pendingChecks,
+      lostBacklinks,
+      lostBacklinksChange: null,
+      activeCampaigns: campaigns.filter((c) => c.status === "active").length,
+      availableCredits: bootstrap?.availableCredits ?? 0,
+      growthSeries: [],
+      indexingDistribution: [
+        {
+          key: "indexed_confirmed",
+          label: "Confirmed Indexed",
+          count: confirmedIndexedPages,
+          color: "var(--chart-green)",
+        },
+        {
+          key: "not_indexed_confirmed",
+          label: "Not Indexed",
+          count: indexing.filter(
+            (u) => u.google_index_status === "not_indexed_confirmed"
+          ).length,
+          color: "var(--chart-red)",
+        },
+        {
+          key: "awaiting_inspection",
+          label: "Pending Inspection",
+          count: indexing.filter(
+            (u) => u.google_index_status === "awaiting_inspection"
+          ).length,
+          color: "var(--chart-amber)",
+        },
+        {
+          key: "unknown",
+          label: "Unknown",
+          count: indexing.filter((u) => u.google_index_status === "unknown")
+            .length,
+          color: "var(--chart-neutral)",
+        },
+        {
+          key: "indexability_issue",
+          label: "Technical Issues",
+          count: indexing.filter(
+            (u) => u.google_index_status === "indexability_issue"
+          ).length,
+          color: "var(--chart-indigo)",
+        },
+      ],
+      newVsLostSeries: [],
+      linkAttributes: [
+        {
+          label: "Follow Eligible",
+          count: backlinks.filter((b) => b.linkAttribute === "follow_eligible")
+            .length,
+          color: "var(--chart-blue)",
+        },
+        {
+          label: "Nofollow",
+          count: backlinks.filter((b) => b.linkAttribute === "nofollow").length,
+          color: "var(--chart-teal)",
+        },
+        {
+          label: "UGC",
+          count: backlinks.filter((b) => b.linkAttribute === "ugc").length,
+          color: "var(--chart-indigo)",
+        },
+        {
+          label: "Sponsored",
+          count: backlinks.filter((b) => b.linkAttribute === "sponsored")
+            .length,
+          color: "var(--chart-amber)",
+        },
+        {
+          label: "Other",
+          count: backlinks.filter((b) => b.linkAttribute === "other").length,
+          color: "var(--chart-neutral)",
+        },
+      ],
+      campaigns: campaigns.slice(0, 10),
+      recentBacklinks: backlinks.slice(0, 10),
+      attentionRequired:
+        projects.length === 0
+          ? [
+              {
+                id: "att-empty-proj",
+                title: "Add your first website project",
+                description:
+                  "Create a website project to start tracking backlinks and indexability.",
+                severity: "info",
+                href: "/projects",
+                timestamp: "Setup",
+              },
+            ]
+          : [],
+      recentActivity: bootstrap?.recentActivity ?? [],
+    };
+  }, [isBootstrapping, isAuthenticated, bootstrap, activeProjectId, projects.length]);
 
   const value = useMemo<AppContextValue>(
     () => ({
       theme,
       toggleTheme,
+      isBootstrapping,
       isAuthenticated,
       workspaces,
       activeWorkspace,
@@ -158,6 +365,7 @@ function AppStateProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       theme,
+      isBootstrapping,
       isAuthenticated,
       workspaces,
       activeWorkspace,

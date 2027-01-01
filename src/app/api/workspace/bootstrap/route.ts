@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import type {
+  ActivityItem,
   BacklinkRow,
   CampaignRow,
-  DashboardMetrics,
   NotificationItem,
   ProjectSummary,
   WorkspaceRole,
   WorkspaceSummary,
 } from "@/types/database";
 
-export async function GET(request: Request) {
+export async function GET() {
   const supabase = await createServerSupabaseClient();
   if (!supabase) {
     return NextResponse.json({ authenticated: false, configured: false });
@@ -25,10 +25,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ authenticated: false, configured: true });
   }
 
-  const { searchParams } = new URL(request.url);
-  const requestedProjectId = searchParams.get("projectId") ?? "all";
-
-  // 1. Fetch workspaces via workspace_members
   const { data: memberRows } = await supabase
     .from("workspace_members")
     .select("role, workspaces(id, name, slug, plan_tier, is_demo)")
@@ -56,21 +52,24 @@ export async function GET(request: Request) {
     return NextResponse.json({
       authenticated: true,
       configured: true,
-      user: { id: user.id, email: user.email },
       workspaces: [],
       projects: [],
       notifications: [],
-      dashboardMetrics: null,
+      campaigns: [],
+      backlinks: [],
+      indexingUrls: [],
+      availableCredits: 0,
+      recentActivity: [],
     });
   }
 
-  // 2. Fetch projects, wallet, notifications, campaigns, backlinks, activity
   const [
     projectsRes,
     walletRes,
     notifRes,
     campaignsRes,
     backlinksRes,
+    indexingRes,
     activityRes,
   ] = await Promise.all([
     supabase
@@ -82,7 +81,7 @@ export async function GET(request: Request) {
       .order("created_at", { ascending: false }),
     supabase
       .from("credit_wallets")
-      .select("available_credits, reserved_credits, monthly_allowance")
+      .select("available_credits")
       .eq("workspace_id", activeWorkspace.id)
       .maybeSingle(),
     supabase
@@ -98,21 +97,26 @@ export async function GET(request: Request) {
       )
       .eq("workspace_id", activeWorkspace.id)
       .order("created_at", { ascending: false })
-      .limit(10),
+      .limit(100),
     supabase
       .from("backlinks")
       .select(
-        "id, project_id, source_url, source_domain, target_url, anchor_text, link_attribute, live_status, index_status, domain_rating, last_checked_at"
+        "id, project_id, source_url, source_domain, target_url, anchor_text, link_attribute, live_status, index_status, domain_rating, last_checked_at, created_at"
       )
       .eq("workspace_id", activeWorkspace.id)
       .order("created_at", { ascending: false })
-      .limit(50),
+      .limit(500),
+    supabase
+      .from("indexing_urls")
+      .select("id, project_id, google_index_status, technical_indexability")
+      .eq("workspace_id", activeWorkspace.id)
+      .limit(500),
     supabase
       .from("activity_logs")
       .select("id, event_type, summary, created_at")
       .eq("workspace_id", activeWorkspace.id)
       .order("created_at", { ascending: false })
-      .limit(8),
+      .limit(12),
   ]);
 
   const projects: ProjectSummary[] = (projectsRes.data ?? []).map((p) => ({
@@ -136,12 +140,7 @@ export async function GET(request: Request) {
     actionUrl: n.action_url ?? undefined,
   }));
 
-  const rawCampaigns = (campaignsRes.data ?? []).filter(
-    (c) =>
-      requestedProjectId === "all" || c.project_id === requestedProjectId
-  );
-
-  const campaigns: CampaignRow[] = rawCampaigns.map((c) => {
+  const campaigns: CampaignRow[] = (campaignsRes.data ?? []).map((c) => {
     const proj = Array.isArray(c.projects) ? c.projects[0] : c.projects;
     const progress =
       c.total_targets > 0
@@ -160,15 +159,10 @@ export async function GET(request: Request) {
     };
   });
 
-  const scopedBacklinks = (backlinksRes.data ?? []).filter(
-    (b) =>
-      requestedProjectId === "all" || b.project_id === requestedProjectId
-  );
-
-  const recentBacklinks: BacklinkRow[] = scopedBacklinks
-    .slice(0, 10)
-    .map((b) => ({
+  const backlinks: Array<BacklinkRow & { projectId: string; createdAt: string }> =
+    (backlinksRes.data ?? []).map((b) => ({
       id: b.id,
+      projectId: b.project_id,
       sourceUrl: b.source_url,
       sourceDomain: b.source_domain,
       targetUrl: b.target_url,
@@ -178,154 +172,30 @@ export async function GET(request: Request) {
       indexStatus: b.index_status,
       domainRating: b.domain_rating,
       lastCheckedAt: b.last_checked_at,
+      createdAt: b.created_at,
     }));
 
-  const totalBacklinks = scopedBacklinks.length;
-  const uniqueDomains = new Set(scopedBacklinks.map((b) => b.source_domain))
-    .size;
-  const verifiedLiveLinks = scopedBacklinks.filter(
-    (b) => b.live_status === "verified_live"
-  ).length;
-  const confirmedIndexedPages = scopedBacklinks.filter(
-    (b) => b.index_status === "indexed_confirmed"
-  ).length;
-  const lostBacklinks = scopedBacklinks.filter(
-    (b) => b.live_status === "page_deleted" || b.live_status === "link_missing"
-  ).length;
-  const pendingChecks = scopedBacklinks.filter(
-    (b) => b.live_status === "pending" || b.live_status === "awaiting_approval"
-  ).length;
-
-  const dashboardMetrics: DashboardMetrics = {
-    isDemo: activeWorkspace.isDemo,
-    totalBacklinks,
-    totalBacklinksChange: null,
-    referringDomains: uniqueDomains,
-    newReferringDomains: 0,
-    referringDomainsChange: null,
-    verifiedLiveLinks,
-    livePercentage:
-      totalBacklinks > 0
-        ? Number(((verifiedLiveLinks / totalBacklinks) * 100).toFixed(1))
-        : 0,
-    confirmedIndexedPages,
-    inspectionCoverage:
-      totalBacklinks > 0
-        ? Number(((confirmedIndexedPages / totalBacklinks) * 100).toFixed(1))
-        : 0,
-    pendingChecks,
-    lostBacklinks,
-    lostBacklinksChange: null,
-    activeCampaigns: campaigns.filter((c) => c.status === "active").length,
-    availableCredits: Number(walletRes.data?.available_credits ?? 0),
-    growthSeries: [],
-    indexingDistribution: [
-      {
-        key: "indexed_confirmed",
-        label: "Confirmed Indexed",
-        count: confirmedIndexedPages,
-        color: "var(--chart-green)",
-      },
-      {
-        key: "not_indexed_confirmed",
-        label: "Not Indexed",
-        count: scopedBacklinks.filter(
-          (b) => b.index_status === "not_indexed_confirmed"
-        ).length,
-        color: "var(--chart-red)",
-      },
-      {
-        key: "awaiting_inspection",
-        label: "Pending Inspection",
-        count: scopedBacklinks.filter(
-          (b) => b.index_status === "awaiting_inspection"
-        ).length,
-        color: "var(--chart-amber)",
-      },
-      {
-        key: "unknown",
-        label: "Unknown",
-        count: scopedBacklinks.filter((b) => b.index_status === "unknown")
-          .length,
-        color: "var(--chart-neutral)",
-      },
-      {
-        key: "indexability_issue",
-        label: "Technical Issues",
-        count: scopedBacklinks.filter(
-          (b) => b.index_status === "indexability_issue"
-        ).length,
-        color: "var(--chart-indigo)",
-      },
-    ],
-    newVsLostSeries: [],
-    linkAttributes: [
-      {
-        label: "Follow Eligible",
-        count: scopedBacklinks.filter(
-          (b) => b.link_attribute === "follow_eligible"
-        ).length,
-        color: "var(--chart-blue)",
-      },
-      {
-        label: "Nofollow",
-        count: scopedBacklinks.filter((b) => b.link_attribute === "nofollow")
-          .length,
-        color: "var(--chart-teal)",
-      },
-      {
-        label: "UGC",
-        count: scopedBacklinks.filter((b) => b.link_attribute === "ugc").length,
-        color: "var(--chart-indigo)",
-      },
-      {
-        label: "Sponsored",
-        count: scopedBacklinks.filter((b) => b.link_attribute === "sponsored")
-          .length,
-        color: "var(--chart-amber)",
-      },
-      {
-        label: "Other",
-        count: scopedBacklinks.filter((b) => b.link_attribute === "other")
-          .length,
-        color: "var(--chart-neutral)",
-      },
-    ],
-    campaigns,
-    recentBacklinks,
-    attentionRequired:
-      projects.length === 0
-        ? [
-            {
-              id: "att-empty-proj",
-              title: "Add your first website project",
-              description:
-                "Create a website project to start discovering backlink opportunities and tracking links.",
-              severity: "info",
-              href: "/projects",
-              timestamp: "Setup",
-            },
-          ]
-        : [],
-    recentActivity: (activityRes.data ?? []).map((a) => ({
-      id: a.id,
-      eventType: a.event_type,
-      summary: a.summary,
-      actor: "Workspace Member",
-      timestamp: new Date(a.created_at).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-      }),
-    })),
-  };
+  const recentActivity: ActivityItem[] = (activityRes.data ?? []).map((a) => ({
+    id: a.id,
+    eventType: a.event_type,
+    summary: a.summary,
+    actor: "Workspace Member",
+    timestamp: new Date(a.created_at).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    }),
+  }));
 
   return NextResponse.json({
     authenticated: true,
     configured: true,
-    user: { id: user.id, email: user.email },
     workspaces,
     projects,
     notifications,
-    dashboardMetrics,
+    campaigns,
+    backlinks,
+    indexingUrls: indexingRes.data ?? [],
+    availableCredits: Number(walletRes.data?.available_credits ?? 0),
+    recentActivity,
   });
 }

@@ -41,7 +41,7 @@ export async function GET(request: Request) {
     supabase
       .from("indexing_urls")
       .select(
-        "id, batch_id, url, domain, page_role, ownership_type, http_status, technical_indexability, submission_status, google_index_status, last_inspection_at, created_at"
+        "id, batch_id, project_id, url, domain, page_role, ownership_type, http_status, technical_indexability, submission_status, google_index_status, evidence_source, last_inspection_at, created_at, indexability_checks(robots_txt_allowed, meta_robots, x_robots_tag, canonical_url, issues, redirect_chain)"
       )
       .eq("workspace_id", workspaceId)
       .order("created_at", { ascending: false })

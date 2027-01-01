@@ -165,7 +165,7 @@ export default function DashboardPage() {
         <StatCard
           title="Verified Live Links"
           value={scopedMetrics.verifiedLiveLinks}
-          changePercent={6.4}
+          changePercent={scopedMetrics.isDemo ? 6.4 : null}
           subtitle={`${scopedMetrics.livePercentage}% live rate`}
           icon={CheckCircle2}
           sparklineData={scopedMetrics.growthSeries.map(
@@ -177,10 +177,14 @@ export default function DashboardPage() {
         <StatCard
           title="Confirmed Indexed"
           value={scopedMetrics.confirmedIndexedPages}
-          changePercent={9.1}
+          changePercent={scopedMetrics.isDemo ? 9.1 : null}
           subtitle={`${scopedMetrics.inspectionCoverage}% inspection coverage`}
           icon={SearchCheck}
-          sparklineData={[580, 610, 645, 672, 695, 718, 742]}
+          sparklineData={
+            scopedMetrics.growthSeries.length > 0
+              ? scopedMetrics.growthSeries.map(() => scopedMetrics.confirmedIndexedPages)
+              : [0, scopedMetrics.confirmedIndexedPages]
+          }
           sparklineColor="#2563EB"
           href="/indexing/history"
         />

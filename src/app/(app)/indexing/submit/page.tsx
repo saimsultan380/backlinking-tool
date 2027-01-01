@@ -5,16 +5,29 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
+  SearchCheck,
   Send,
   ShieldCheck,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { useAppContext } from "@/components/providers/app-provider";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatShortDate } from "@/lib/utils";
 
+interface IndexabilityCheckDetail {
+  robots_txt_allowed: boolean | null;
+  meta_robots: string | null;
+  x_robots_tag: string | null;
+  canonical_url: string | null;
+  issues: string[];
+  redirect_chain: string[];
+}
+
 interface IndexingUrlRow {
   id: string;
+  project_id: string;
   url: string;
   domain: string;
   page_role: "source" | "target";
@@ -22,18 +35,23 @@ interface IndexingUrlRow {
   technical_indexability: string;
   submission_status: string;
   google_index_status: string;
+  evidence_source: string | null;
   last_inspection_at: string | null;
+  indexability_checks?: IndexabilityCheckDetail[];
 }
 
 export default function SubmitUrlsPage() {
   const queryClient = useQueryClient();
-  const { activeWorkspace, projects, isAuthenticated } = useAppContext();
+  const { activeWorkspace, projects, activeProjectId, isAuthenticated } =
+    useAppContext();
 
   const [batchName, setBatchName] = useState("Indexability Audit Batch");
   const [projectId, setProjectId] = useState("");
   const [pageRole, setPageRole] = useState<"source" | "target">("source");
   const [rawInput, setRawInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [inspectingId, setInspectingId] = useState<string | null>(null);
+  const [selectedRow, setSelectedRow] = useState<IndexingUrlRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -93,7 +111,9 @@ export default function SubmitUrlsPage() {
       .split(/[\r\n,]+/)
       .map((s) => s.trim().replace(/^"|"$/g, ""))
       .filter((s) => s.startsWith("http://") || s.startsWith("https://"));
-    setRawInput((prev) => (prev ? `${prev}\n${extracted.join("\n")}` : extracted.join("\n")));
+    setRawInput((prev) =>
+      prev ? `${prev}\n${extracted.join("\n")}` : extracted.join("\n")
+    );
   };
 
   const handleSubmit = async () => {
@@ -103,7 +123,9 @@ export default function SubmitUrlsPage() {
       setError("Sign in with a live Supabase account to run indexability audits.");
       return;
     }
-    const chosenProject = projectId || projects[0]?.id;
+    const chosenProject =
+      projectId ||
+      (activeProjectId !== "all" ? activeProjectId : projects[0]?.id);
     if (!chosenProject) {
       setError("Create a Website Project first before submitting URLs.");
       return;
@@ -141,7 +163,42 @@ export default function SubmitUrlsPage() {
     }
   };
 
-  const urlRows = data?.urls ?? [];
+  const handleInspectGsc = async (row: IndexingUrlRow) => {
+    setError(null);
+    setSuccessMsg(null);
+    setInspectingId(row.id);
+    try {
+      const res = await fetch("/api/indexing/inspect-gsc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: activeWorkspace.id,
+          projectId: row.project_id,
+          indexingUrlId: row.id,
+          url: row.url,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "GSC inspection failed");
+        return;
+      }
+      setSuccessMsg(
+        `GSC Inspection for ${row.domain}: ${json.inspection.coverageState ?? json.googleIndexStatus}`
+      );
+      await queryClient.invalidateQueries({ queryKey: ["indexing-urls"] });
+    } finally {
+      setInspectingId(null);
+    }
+  };
+
+  const urlRows = useMemo(() => {
+    const all = data?.urls ?? [];
+    if (activeProjectId === "all") return all;
+    return all.filter((r) => r.project_id === activeProjectId);
+  }, [data?.urls, activeProjectId]);
+
+  const latestCheck = selectedRow?.indexability_checks?.[0] ?? null;
 
   return (
     <div className="space-y-6">
@@ -164,7 +221,12 @@ export default function SubmitUrlsPage() {
                 Website Project
               </label>
               <select
-                value={projectId || projects[0]?.id || ""}
+                value={
+                  projectId ||
+                  (activeProjectId !== "all"
+                    ? activeProjectId
+                    : projects[0]?.id || "")
+                }
                 onChange={(e) => setProjectId(e.target.value)}
                 className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-[13px]"
               >
@@ -222,7 +284,7 @@ export default function SubmitUrlsPage() {
               >
                 <p className="font-semibold">Target Pages</p>
                 <p className="mt-0.5 opacity-80">
-                  Your own website pages receiving links
+                  Your own website pages (eligible for GSC inspection)
                 </p>
               </button>
             </div>
@@ -357,13 +419,16 @@ export default function SubmitUrlsPage() {
                 <th className="h-10 px-4 text-[12px] font-medium text-muted-foreground">
                   Last Checked
                 </th>
+                <th className="h-10 px-4 text-right text-[12px] font-medium text-muted-foreground">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-divider">
               {urlRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="py-10 text-center text-[13px] text-muted-foreground"
                   >
                     {isAuthenticated
@@ -373,8 +438,12 @@ export default function SubmitUrlsPage() {
                 </tr>
               ) : (
                 urlRows.map((row) => (
-                  <tr key={row.id} className="h-12 hover:bg-muted/40">
-                    <td className="max-w-[280px] truncate px-4 py-2.5 text-[13px] font-medium text-foreground">
+                  <tr
+                    key={row.id}
+                    onClick={() => setSelectedRow(row)}
+                    className="h-12 cursor-pointer hover:bg-muted/40"
+                  >
+                    <td className="max-w-[260px] truncate px-4 py-2.5 text-[13px] font-medium text-foreground">
                       {row.url}
                     </td>
                     <td className="px-4 py-2.5 text-[12px] capitalize text-muted-foreground">
@@ -392,6 +461,20 @@ export default function SubmitUrlsPage() {
                     <td className="px-4 py-2.5 text-[12px] whitespace-nowrap text-muted-foreground">
                       {formatShortDate(row.last_inspection_at)}
                     </td>
+                    <td
+                      className="px-4 py-2.5 text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        disabled={inspectingId === row.id}
+                        onClick={() => handleInspectGsc(row)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                      >
+                        <SearchCheck className="h-3 w-3 text-primary" />
+                        {inspectingId === row.id ? "Checking..." : "Inspect GSC"}
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
@@ -399,6 +482,98 @@ export default function SubmitUrlsPage() {
           </table>
         </div>
       </div>
+
+      {/* URL Audit Details Drawer */}
+      {selectedRow && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
+          <div
+            className="fixed inset-0"
+            onClick={() => setSelectedRow(null)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-2xl">
+            <div className="flex items-start justify-between border-b border-border px-5 py-4">
+              <div className="min-w-0 pr-3">
+                <h3 className="text-[16px] font-semibold text-foreground">
+                  URL Audit Details
+                </h3>
+                <a
+                  href={selectedRow.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="mt-0.5 flex items-center gap-1 truncate text-[12px] text-primary hover:underline"
+                >
+                  <span className="truncate">{selectedRow.url}</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" />
+                </a>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedRow(null)}
+                className="rounded-md p-1 text-muted-foreground hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-[13px]">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg border border-border bg-background p-3">
+                  <p className="text-[11px] text-muted-foreground">HTTP Status</p>
+                  <p className="mt-0.5 font-semibold tabular-nums">
+                    {selectedRow.http_status ?? "—"}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border bg-background p-3">
+                  <p className="text-[11px] text-muted-foreground">
+                    Evidence Source
+                  </p>
+                  <p className="mt-0.5 truncate text-[12px] font-medium">
+                    {selectedRow.evidence_source ?? "Indexability Audit"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border bg-background p-4">
+                <h4 className="font-semibold">Technical Signals</h4>
+                <dl className="grid grid-cols-2 gap-y-2 text-[12px]">
+                  <dt className="text-muted-foreground">robots.txt</dt>
+                  <dd className="font-medium">
+                    {latestCheck?.robots_txt_allowed === false
+                      ? "Blocked"
+                      : latestCheck?.robots_txt_allowed === true
+                        ? "Allowed"
+                        : "Unknown"}
+                  </dd>
+                  <dt className="text-muted-foreground">Meta Robots</dt>
+                  <dd className="font-mono">
+                    {latestCheck?.meta_robots ?? "None"}
+                  </dd>
+                  <dt className="text-muted-foreground">X-Robots-Tag</dt>
+                  <dd className="font-mono">
+                    {latestCheck?.x_robots_tag ?? "None"}
+                  </dd>
+                  <dt className="text-muted-foreground">Canonical</dt>
+                  <dd className="truncate font-mono">
+                    {latestCheck?.canonical_url ?? "None"}
+                  </dd>
+                </dl>
+              </div>
+
+              {latestCheck?.issues && latestCheck.issues.length > 0 && (
+                <div className="rounded-lg border border-red-200 bg-destructive-bg p-3.5 text-[12px] text-destructive">
+                  <p className="font-semibold">Detected Issues</p>
+                  <ul className="mt-1 list-disc pl-4">
+                    {latestCheck.issues.map((iss) => (
+                      <li key={iss}>{iss}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

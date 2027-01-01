@@ -6,7 +6,7 @@ import { AppHeader } from "@/components/shell/app-header";
 import { useAppContext } from "@/components/providers/app-provider";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { activeWorkspace } = useAppContext();
+  const { activeWorkspace, isBootstrapping } = useAppContext();
 
   return (
     <div className="flex min-h-screen w-full bg-background text-foreground">
@@ -17,7 +17,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Suspense fallback={<div className="h-16 shrink-0 border-b border-border bg-card" />}>
           <AppHeader />
         </Suspense>
-        {activeWorkspace.isDemo && (
+        {!isBootstrapping && activeWorkspace.isDemo && (
           <div className="border-b border-amber-500/20 bg-warning-bg px-4 py-1.5 text-[12px] text-warning sm:px-6">
             <span className="font-medium">Isolated Demo Workspace:</span>{" "}
             Displaying sample fixture data for{" "}
