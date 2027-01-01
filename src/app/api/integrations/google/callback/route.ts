@@ -9,8 +9,19 @@ export async function GET(request: Request) {
   const stateWorkspaceId = url.searchParams.get("state");
   const oauthError = url.searchParams.get("error");
 
+  const proto =
+    request.headers.get("x-forwarded-proto") ??
+    url.protocol.replace(":", "");
+  const host = request.headers.get("x-forwarded-host") ?? url.host;
+  const requestOrigin = `${proto}://${host}`;
+  const isLocalRequest =
+    host.startsWith("localhost") || host.startsWith("127.0.0.1");
+
+  const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
   const baseAppUrl =
-    process.env.NEXT_PUBLIC_APP_URL ?? `${url.protocol}//${url.host}`;
+    configuredAppUrl && (isLocalRequest || !configuredAppUrl.includes("localhost"))
+      ? configuredAppUrl.replace(/\/$/, "")
+      : requestOrigin;
 
   if (oauthError) {
     return NextResponse.redirect(
