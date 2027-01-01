@@ -51,6 +51,7 @@ export default function SubmitUrlsPage() {
   const [rawInput, setRawInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [inspectingId, setInspectingId] = useState<string | null>(null);
+  const [serpCheckingId, setSerpCheckingId] = useState<string | null>(null);
   const [selectedRow, setSelectedRow] = useState<IndexingUrlRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -189,6 +190,32 @@ export default function SubmitUrlsPage() {
       await queryClient.invalidateQueries({ queryKey: ["indexing-urls"] });
     } finally {
       setInspectingId(null);
+    }
+  };
+
+  const handleCheckSerp = async (row: IndexingUrlRow) => {
+    setError(null);
+    setSuccessMsg(null);
+    setSerpCheckingId(row.id);
+    try {
+      const res = await fetch("/api/indexing/check-serp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: activeWorkspace.id,
+          url: row.url,
+          indexingUrlId: row.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "SERP check failed");
+        return;
+      }
+      setSuccessMsg(`${row.domain}: ${json.evidence.note}`);
+      await queryClient.invalidateQueries({ queryKey: ["indexing-urls"] });
+    } finally {
+      setSerpCheckingId(null);
     }
   };
 
@@ -465,15 +492,25 @@ export default function SubmitUrlsPage() {
                       className="px-4 py-2.5 text-right"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        disabled={inspectingId === row.id}
-                        onClick={() => handleInspectGsc(row)}
-                        className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                      >
-                        <SearchCheck className="h-3 w-3 text-primary" />
-                        {inspectingId === row.id ? "Checking..." : "Inspect GSC"}
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={serpCheckingId === row.id}
+                          onClick={() => handleCheckSerp(row)}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                        >
+                          {serpCheckingId === row.id ? "SERP..." : "Check SERP"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={inspectingId === row.id}
+                          onClick={() => handleInspectGsc(row)}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                        >
+                          <SearchCheck className="h-3 w-3 text-primary" />
+                          {inspectingId === row.id ? "Checking..." : "Inspect GSC"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

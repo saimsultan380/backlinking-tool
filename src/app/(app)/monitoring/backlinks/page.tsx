@@ -46,6 +46,7 @@ export default function MyBacklinksPage() {
   const [liveStatus, setLiveStatus] = useState("all");
   const [addOpen, setAddOpen] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [serpCheckingId, setSerpCheckingId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
   // Add Backlink form state
@@ -144,6 +145,35 @@ export default function MyBacklinksPage() {
       }
     } finally {
       setVerifyingId(null);
+    }
+  };
+
+  const handleCheckSerp = async (row: BacklinkRow) => {
+    setBanner(null);
+    if (!isAuthenticated) {
+      setBanner("Sign in with a live Supabase account to run SERP index checks.");
+      return;
+    }
+    setSerpCheckingId(row.id);
+    try {
+      const res = await fetch("/api/indexing/check-serp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workspaceId: activeWorkspace.id,
+          url: row.sourceUrl,
+          backlinkId: row.id,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner(json.error ?? "SERP check failed");
+      } else {
+        setBanner(json.evidence.note);
+        await queryClient.invalidateQueries({ queryKey: ["backlinks"] });
+      }
+    } finally {
+      setSerpCheckingId(null);
     }
   };
 
@@ -395,6 +425,15 @@ export default function MyBacklinksPage() {
                             }`}
                           />
                           Verify
+                        </button>
+                        <button
+                          type="button"
+                          disabled={serpCheckingId === row.id}
+                          onClick={() => handleCheckSerp(row)}
+                          title="Check Google SERP visibility via DataForSEO"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                        >
+                          {serpCheckingId === row.id ? "Checking..." : "Check SERP"}
                         </button>
                         <a
                           href={row.sourceUrl}

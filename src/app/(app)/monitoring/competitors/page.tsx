@@ -1,47 +1,112 @@
 "use client";
 
+import { useState } from "react";
 import { AlertCircle, Radar } from "lucide-react";
+import { formatNumber } from "@/lib/utils";
+import type { CompetitorSummary } from "@/lib/integrations/dataforseo";
 
 export default function CompetitorsPage() {
+  const [domain, setDomain] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<CompetitorSummary | null>(null);
+
+  const handleAnalyze = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSummary(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/monitoring/competitors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error ?? "Failed to analyze competitor");
+        return;
+      }
+      setSummary(json.summary);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-[24px] font-semibold tracking-tight text-foreground">
-          Competitor Backlink & Link Gap Analysis
+          Competitor Backlink Analysis
         </h1>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          Compare referring domains against competitors and identify link-gap
-          opportunities.
+          Query live referring domains and backlink intelligence via DataForSEO.
         </p>
       </div>
 
-      <div className="rounded-xl border border-border bg-card p-6">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-primary">
-            <Radar className="h-5 w-5" />
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-[16px] font-semibold text-foreground">
-              Licensed Backlink Intelligence Provider Required
-            </h2>
-            <p className="max-w-2xl text-[13px] leading-relaxed text-secondary-foreground">
-              ApexRank AI never fabricates competitor backlinks, Domain Rating
-              (DR), or link-gap counts. To enable live competitor backlink
-              discovery, configure a licensed provider such as{" "}
-              <strong>DataForSEO</strong> in <code className="font-mono">.env.local</code>:
+      <form
+        onSubmit={handleAnalyze}
+        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 sm:flex-row"
+      >
+        <input
+          type="text"
+          required
+          value={domain}
+          onChange={(e) => setDomain(e.target.value)}
+          placeholder="competitor.com"
+          className="h-10 flex-1 rounded-lg border border-input bg-background px-3 text-[13px] outline-none focus:border-primary"
+        />
+        <button
+          type="submit"
+          disabled={loading}
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-[13px] font-medium text-primary-foreground hover:bg-primary-hover disabled:opacity-60"
+        >
+          <Radar className="h-4 w-4" />
+          {loading ? "Querying DataForSEO..." : "Analyze Competitor"}
+        </button>
+      </form>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-destructive-bg p-3 text-[12px] text-destructive">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {summary && (
+        <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-5 sm:grid-cols-4">
+          <div>
+            <p className="text-[11px] text-muted-foreground">
+              Total Backlinks
             </p>
-            <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/20 bg-warning-bg p-3 text-[12px] text-warning">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Set <code className="font-mono">SEO_DATA_PROVIDER=&quot;dataforseo&quot;</code>,{" "}
-                <code className="font-mono">DATAFORSEO_LOGIN</code>, and{" "}
-                <code className="font-mono">DATAFORSEO_PASSWORD</code> in{" "}
-                <code className="font-mono">.env.local</code>.
-              </span>
-            </div>
+            <p className="mt-1 text-[22px] font-semibold tabular-nums">
+              {formatNumber(summary.backlinks)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-muted-foreground">
+              Referring Domains
+            </p>
+            <p className="mt-1 text-[22px] font-semibold tabular-nums">
+              {formatNumber(summary.referringDomains)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-muted-foreground">Domain Rank</p>
+            <p className="mt-1 text-[22px] font-semibold tabular-nums">
+              {formatNumber(summary.rank)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-muted-foreground">
+              Broken Backlinks
+            </p>
+            <p className="mt-1 text-[22px] font-semibold text-destructive tabular-nums">
+              {formatNumber(summary.brokenBacklinks)}
+            </p>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
