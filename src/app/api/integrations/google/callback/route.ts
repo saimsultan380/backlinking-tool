@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { encryptSecret } from "@/lib/security/crypto";
+import { resolveGoogleRedirectUri } from "@/lib/integrations/google-search-console";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -25,9 +26,9 @@ export async function GET(request: Request) {
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI;
+  const redirectUri = resolveGoogleRedirectUri(request);
 
-  if (!clientId || !clientSecret || !redirectUri) {
+  if (!clientId || !clientSecret) {
     return NextResponse.redirect(
       `${baseAppUrl}/settings/integrations?gsc_error=oauth_not_configured`
     );

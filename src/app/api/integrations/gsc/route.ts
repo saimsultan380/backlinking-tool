@@ -3,6 +3,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   buildGscOAuthUrl,
   isGscConfigured,
+  resolveGoogleRedirectUri,
 } from "@/lib/integrations/google-search-console";
 
 export async function GET(request: Request) {
@@ -60,6 +61,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "workspaceId required" }, { status: 400 });
   }
 
-  const authUrl = buildGscOAuthUrl(workspaceId);
+  const redirectUri = resolveGoogleRedirectUri(request);
+  const authUrl = buildGscOAuthUrl(workspaceId, redirectUri);
   return NextResponse.json({ authUrl });
 }

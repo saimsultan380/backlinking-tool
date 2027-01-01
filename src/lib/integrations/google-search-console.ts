@@ -1,19 +1,35 @@
 export function isGscConfigured(): boolean {
   return Boolean(
-    process.env.GOOGLE_CLIENT_ID &&
-      process.env.GOOGLE_CLIENT_SECRET &&
-      process.env.GOOGLE_REDIRECT_URI
+    process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
   );
 }
 
-export function buildGscOAuthUrl(state: string): string {
+export function resolveGoogleRedirectUri(request: Request): string {
+  const url = new URL(request.url);
+  const proto =
+    request.headers.get("x-forwarded-proto") ??
+    url.protocol.replace(":", "");
+  const host = request.headers.get("x-forwarded-host") ?? url.host;
+  const requestOrigin = `${proto}://${host}`;
+  const isLocalRequest =
+    host.startsWith("localhost") || host.startsWith("127.0.0.1");
+
+  const configured = process.env.GOOGLE_REDIRECT_URI?.trim();
+  if (configured && (isLocalRequest || !configured.includes("localhost"))) {
+    return configured;
+  }
+
+  return `${requestOrigin}/api/integrations/google/callback`;
+}
+
+export function buildGscOAuthUrl(state: string, redirectUri: string): string {
   if (!isGscConfigured()) {
     throw new Error("Google Search Console OAuth credentials are not configured");
   }
 
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID!,
-    redirect_uri: process.env.GOOGLE_REDIRECT_URI!,
+    redirect_uri: redirectUri,
     response_type: "code",
     scope:
       "https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/userinfo.email",
