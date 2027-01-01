@@ -15,7 +15,8 @@ export function buildGscOAuthUrl(state: string): string {
     client_id: process.env.GOOGLE_CLIENT_ID!,
     redirect_uri: process.env.GOOGLE_REDIRECT_URI!,
     response_type: "code",
-    scope: "https://www.googleapis.com/auth/webmasters.readonly",
+    scope:
+      "https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/userinfo.email",
     access_type: "offline",
     prompt: "consent",
     state,
